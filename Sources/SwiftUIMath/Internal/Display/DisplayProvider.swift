@@ -39,48 +39,42 @@ extension Math {
       proposedWidth: CGFloat
     ) -> DisplayNode? {
       guard !input.isCancelled else { return nil }
+      let width = proposedWidth.halfPointRounded()
       return cache.withValue { cache in
-        guard !input.isCancelled else { return nil }
-        let roundedWidth = proposedWidth.halfPointRounded()
-        let key = Cache.Key(
-          input: input,
-          font: font,
-          style: style,
-          proposedWidth: roundedWidth
-        )
-
-        if let displayNode = cache.displayNode.value(for: key) {
-          return displayNode
+        // A formula that fits its intrinsic width must keep its unwrapped
+        // geometry when the canvas draws at that measured width.
+        if width > 0,
+          let intrinsic = resolve(input: input, font: font, style: style, width: 0, cache: &cache),
+          width >= intrinsic.width.halfPointRounded()
+        {
+          return intrinsic
         }
-
-        guard
-          let atomList = atomList(for: input, cache: &cache),
-          let displayNode = Typesetter.createLineForMathList(
-            atomList,
-            font: .init(font: font),
-            style: .init(style),
-            maxWidth: roundedWidth
-          )
-        else {
-          return nil
-        }
-
-        guard !input.isCancelled else { return nil }
-        cache.displayNode.insert(displayNode, for: key)
-
-        if displayNode.width != roundedWidth {
-          // Cache the measured width to avoid a miss between layout and draw passes
-          let secondaryKey = Cache.Key(
-            input: input,
-            font: font,
-            style: style,
-            proposedWidth: displayNode.width.halfPointRounded()
-          )
-          cache.displayNode.insert(displayNode, for: secondaryKey)
-        }
-
-        return displayNode
+        return resolve(input: input, font: font, style: style, width: width, cache: &cache)
       }
+    }
+
+    private func resolve(
+      input: RenderInput, font: Font, style: TypesettingStyle, width: CGFloat, cache: inout Cache
+    ) -> DisplayNode? {
+      guard !input.isCancelled else { return nil }
+      let key = Cache.Key(input: input, font: font, style: style, proposedWidth: width)
+      if let display = cache.displayNode.value(for: key) {
+        return display
+      }
+
+      guard
+        let atoms = atomList(for: input, cache: &cache),
+        let display = Typesetter.createLineForMathList(
+          atoms, font: .init(font: font), style: .init(style), maxWidth: width
+        ),
+        !input.isCancelled
+      else {
+        return nil
+      }
+
+      // A wrapped node answers only the width used to compute it.
+      cache.displayNode.insert(display, for: key)
+      return display
     }
 
     private func atomList(for input: RenderInput, cache: inout Cache) -> AtomList? {
