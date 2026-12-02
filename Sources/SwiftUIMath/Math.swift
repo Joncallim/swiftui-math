@@ -37,40 +37,59 @@ public struct Math: View {
   @Environment(\.mathRenderingMode) private var renderingMode
 
   private let input: RenderInput
+  private let fitting: ProposedViewSize?
 
   /// Creates a math view that renders the given LaTeX string.
   /// - Parameter latex: A LaTeX math expression.
   public init(_ latex: String) {
     self.input = .automatic(latex)
+    self.fitting = nil
   }
 
   /// Renders an already admitted equation body without detecting dollar delimiters again.
   public init(_ body: ValidatedBody) {
     self.input = .body(body)
+    self.fitting = nil
+  }
+
+  /// Paints using the same width constraint the host used to measure the equation.
+  @_spi(Textual) public init(_ latex: String, fitting: ProposedViewSize) {
+    self.input = .automatic(latex)
+    self.fitting = fitting
+  }
+
+  /// Paints an admitted equation using the same constraint the host used for measurement.
+  @_spi(Textual) public init(_ body: ValidatedBody, fitting: ProposedViewSize) {
+    self.input = .body(body)
+    self.fitting = fitting
   }
 
   public var body: some View {
-    Layout(input: input, font: font, style: typesettingStyle) {
-      Canvas { context, size in
-        guard
-          let displayNode = DisplayProvider.shared.display(
-            for: input,
-            font: font,
-            style: typesettingStyle,
-            proposedWidth: size.width
-          )
-        else {
-          return
-        }
+    if let fitting {
+      if let display = Self.display(
+        for: input, fitting: fitting, font: font, style: typesettingStyle)
+      {
+        canvas(for: display)
+          .frame(width: display.width, height: display.ascent + display.descent)
+      }
+    } else {
+      Layout(input: input, font: font, style: typesettingStyle) { canvas() }
+    }
+  }
 
-        switch renderingMode {
-        case .monochrome:
-          // Monochrome rendering with foreground style
-          context.draw(displayNode, size: size, with: .foreground)
-        case .multicolor(let base):
-          // Multicolor rendering with base color for uncolored elements
-          context.draw(displayNode, size: size, foregroundColor: base)
-        }
+  private func canvas(for measuredDisplay: DisplayNode? = nil) -> some View {
+    Canvas { context, size in
+      guard
+        let display = measuredDisplay
+          ?? DisplayProvider.shared.display(
+            for: input, font: font, style: typesettingStyle, proposedWidth: size.width)
+      else { return }
+
+      switch renderingMode {
+      case .monochrome:
+        context.draw(display, size: size, with: .foreground)
+      case .multicolor(let base):
+        context.draw(display, size: size, foregroundColor: base)
       }
     }
   }
@@ -125,17 +144,7 @@ extension Math {
     font: Font,
     style: TypesettingStyle
   ) -> TypographicBounds {
-    if let width = proposal.width, width <= 0 {
-      return .zero
-    }
-
-    return DisplayProvider.shared
-      .display(
-        for: input,
-        font: font,
-        style: style,
-        proposedWidth: proposal.width ?? 0
-      )
+    display(for: input, fitting: proposal, font: font, style: style)
       .map {
         TypographicBounds(
           origin: $0.position,
@@ -144,6 +153,14 @@ extension Math {
           descent: $0.descent
         )
       } ?? .zero
+  }
+
+  private static nonisolated func display(
+    for input: RenderInput, fitting proposal: ProposedViewSize, font: Font, style: TypesettingStyle
+  ) -> DisplayNode? {
+    if let width = proposal.width, width <= 0 { return nil }
+    return DisplayProvider.shared
+      .display(for: input, font: font, style: style, proposedWidth: proposal.width ?? 0)
   }
 }
 

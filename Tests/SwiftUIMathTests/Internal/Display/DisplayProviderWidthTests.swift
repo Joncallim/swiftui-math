@@ -1,7 +1,8 @@
 import Foundation
+import SwiftUI
 import Testing
 
-@testable import SwiftUIMath
+@_spi(Textual) @testable import SwiftUIMath
 
 struct DisplayProviderWidthTests {
   let font = Math.Font(name: .latinModern, size: 21)
@@ -39,8 +40,42 @@ struct DisplayProviderWidthTests {
     #expect(drawing.bounds == layout.bounds)
   }
 
+  @MainActor
+  @Test(arguments: [3.0, 44.0, 80.0])
+  func fittedViewPaintsTheLayoutSelectedForTheOriginalProposal(width: CGFloat) throws {
+    let input = try makeInput()
+    guard case .body(let body) = input else { throw Math.BodyConfigurationError.invalidLimits }
+    let layout = try #require(
+      Math.DisplayProvider().display(for: input, font: font, style: .text, proposedWidth: width))
+    let reference = Canvas { context, size in
+      context.draw(layout, size: size, with: .foreground)
+    }
+    .frame(width: layout.width, height: layout.ascent + layout.descent)
+    .foregroundStyle(.black)
+    let actual = Math(body, fitting: .init(width: width, height: nil))
+      .mathFont(font)
+      .mathTypesettingStyle(.text)
+      .foregroundStyle(.black)
+    let actualImage = try render(actual, width: width)
+    let referenceImage = try render(reference, width: width)
+
+    #expect(actualImage.width == referenceImage.width)
+    #expect(actualImage.height == referenceImage.height)
+    let actualBytes = try #require(actualImage.dataProvider?.data)
+    let expectedBytes = try #require(referenceImage.dataProvider?.data)
+    #expect(CFEqual(actualBytes, expectedBytes))
+  }
+
+  @MainActor
+  private func render(_ view: some View, width: CGFloat) throws -> CGImage {
+    let renderer = ImageRenderer(content: view)
+    renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+    renderer.scale = 2
+    return try #require(renderer.cgImage)
+  }
+
   private func makeInput() throws -> Math.RenderInput {
-    guard case let .valid(body) = try Math.validateBody("E=mc^2", limits: limits) else {
+    guard case .valid(let body) = try Math.validateBody("E=mc^2", limits: limits) else {
       throw Math.BodyConfigurationError.invalidLimits
     }
     return .body(body)
