@@ -33,7 +33,16 @@ extension Math {
   public static nonisolated func validateBody(
     _ source: String, limits: BodyLimits
   ) throws -> BodyValidation {
-    switch try inspectBody(source, limits: limits) {
+    try validateBody(source, limits: limits, requiresMonochrome: false)
+  }
+
+  /// Monochrome rendering masks glyphs by alpha. Let a host that uses this
+  /// mode show authored source instead of turning different emoji into the
+  /// same silhouette. The default entry point also supports colour clients.
+  public static nonisolated func validateBody(
+    _ source: String, limits: BodyLimits, requiresMonochrome: Bool
+  ) throws -> BodyValidation {
+    switch try inspectBody(source, limits: limits, requiresMonochrome: requiresMonochrome) {
     case .valid: return .valid(ValidatedBody(source: source, limits: limits))
     case .invalid(let diagnostic): return .invalid(diagnostic)
     case .internalFailure(let diagnostic): return .internalFailure(diagnostic)

@@ -80,6 +80,98 @@ struct ValidatedBodyTests {
     }
   }
 
+  @Test(arguments: [
+    ("α^2", #"\alpha^2"#), ("β+γ=δ", #"\beta+\gamma=\delta"#),
+    ("1≤2", #"1\leq2"#), ("Ω", #"\Omega"#), ("x_π", #"x_\pi"#),
+    ("α%β\r\n+φ", #"\alpha+\varphi"#), ("x≠y≥z", #"x\neq y\geq z"#),
+    ("α^2+β^2=γ^2", #"\alpha^2+\beta^2=\gamma^2"#),
+  ])
+  func unicodeMathUsesTheCommandAtoms(source: String, command: String) throws {
+    let raw = try body(source)
+    #expect(raw.source.utf8.elementsEqual(source.utf8))
+    let comparison = try Math.RenderInput.body(body(command))
+    let expected = try #require(comparison.parsedAtomList())
+    for _ in 0..<2 {
+      let actual = try #require(Math.RenderInput.body(raw).parsedAtomList())
+      #expect(actual.atoms.map(\.type) == expected.atoms.map(\.type))
+      #expect(actual.atoms.map(\.nucleus) == expected.atoms.map(\.nucleus))
+      #expect(Math.Parser.atomListToString(actual) == Math.Parser.atomListToString(expected))
+    }
+  }
+
+  @Test(arguments: ["日", "🪻", "🧑‍🚀", "e\u{301}", "ø", "Ж", "ς"])
+  func unicodeBasesSurviveScripts(symbol: String) throws {
+    let input = try Math.RenderInput.body(body(symbol + "^2"))
+    let list = try #require(input.parsedAtomList())
+    let base = try #require(list.atoms.first)
+    #expect(list.atoms.count == 1)
+    #expect(!base.nucleus.isEmpty)
+    #expect(base.superscript?.atoms.first?.nucleus == "2")
+    if symbol != "e\u{301}" { #expect(base.nucleus == symbol) }
+  }
+
+  @Test func unicodeDoesNotDisappearInCommandLookahead() throws {
+    // Looking for an optional alignment must stop at the numerator.
+    let raw = try Math.RenderInput.body(body(#"\cfrac α2"#))
+    let expected = try Math.RenderInput.body(body(#"\cfrac{\alpha}{2}"#))
+    #expect(
+      Math.Parser.atomListToString(raw.parsedAtomList())
+        == Math.Parser.atomListToString(expected.parsedAtomList()))
+  }
+
+  @Test(arguments: ["\u{200B}", "\u{FEFF}", "\u{2060}", "\u{202E}"])
+  func invisibleCharactersCannotConsumeAnArgument(control: String) throws {
+    for prefix in ["x^", #"\cfrac "#] {
+      let expression = prefix + control + "2"
+      guard case .invalid(let error) = try Math.validateBody(expression, limits: limits) else {
+        Issue.record("Expected visible source fallback for \(control.debugDescription)")
+        continue
+      }
+      #expect(error.error.code == .characterNotFound)
+      #expect(error.utf16Offset == prefix.utf16.count)
+    }
+  }
+
+  @Test(arguments: ["🔴", "🔵", "🧑‍🚀", "🙂", "❤️", "1️⃣"])
+  func monochromeAdmissionFallsBackBeforeErasingGlyphIdentity(symbol: String) throws {
+    let prefix = "x% ignored🙂\r\n+"
+    let expression = prefix + symbol + "^2"
+    guard
+      case .invalid(let error) = try Math.validateBody(
+        expression, limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Expected visible source fallback for \(symbol)")
+      return
+    }
+    #expect(error.error.code == .characterNotFound)
+    #expect(error.utf16Offset == prefix.utf16.count)
+    _ = try body(expression)
+    guard
+      case .valid = try Math.validateBody(
+        prefix + "日^2", limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Comments and text glyphs must not trigger colour fallback")
+      return
+    }
+  }
+
+  @Test(arguments: [
+    ("x^\u{200D}2", 1), ("x_\u{200C}2", 1), (#"\cfrac[🔴]{1}{2}"#, 7),
+    (#"\cfrac[α]{1}{2}"#, 7), (#"\cfrac[z]{1}{2}"#, 7),
+  ])
+  func invalidSyntaxIsNotSilentlyDiscarded(source: String, offset: Int) throws {
+    guard
+      case .invalid(let error) = try Math.validateBody(
+        source, limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Expected visible source fallback for \(source.debugDescription)")
+      return
+    }
+    #expect(error.error.code == .characterNotFound)
+    #expect(error.utf16Offset == offset)
+    _ = try body(#"\cfrac[l]{1}{2}"#)
+  }
+
   @Test func cancellationPreventsValidationAndColdBodyReparse() async throws {
     let value = try body("x+y")
     let task = Task {

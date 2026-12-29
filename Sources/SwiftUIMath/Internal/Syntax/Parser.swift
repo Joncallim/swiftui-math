@@ -61,6 +61,7 @@ extension Math {
     var parserSteps = 0
     var parserDepth = 0
     var lexicalSource: CommentSource?
+    var firstColorGlyphOffset: Int?
 
     // MARK: - Character-handling routines
 
@@ -321,7 +322,21 @@ extension Math {
         if error != nil || resourceLimit != nil || wasCancelled { return nil }  // If there is an error thus far then bail out.
 
         var atom: Atom? = nil
+        let start = currentCharIndex
         let char = self.nextCharacter()
+        if !char.isASCII && !char.isWhitespace {
+          // An invisible atom must not take the place of a script, numerator
+          // or denominator. Keep joiners inside a visible cluster intact.
+          if Self.isHiddenArgument(char) {
+            currentCharIndex = start
+            setError(.characterNotFound, message: "Invisible math argument.")
+            return nil
+          }
+          if firstColorGlyphOffset == nil, char.unicodeScalars.contains(where: Self.isColorGlyph) {
+            let offset = start.utf16Offset(in: string)
+            firstColorGlyphOffset = lexicalSource?.originalOffset(for: offset) ?? offset
+          }
+        }
 
         if oneCharOnly {
           if char == "^" || char == "}" || char == "_" || char == "&" {
@@ -453,8 +468,9 @@ extension Math {
             // This enables Chinese, Japanese, Korean, emoji, etc. in \text{} commands
             if spacesAllowed && currentFontStyle == .roman {
               atom = Atom(type: .ordinary, nucleus: String(char))
+            } else if !char.isASCII && !char.isWhitespace {
+              atom = AtomFactory.unicodeMathAtom(for: char)
             } else {
-              // In math mode or non-text commands, skip unrecognized characters
               continue
             }
           }
@@ -686,6 +702,37 @@ extension Math {
       return ""
     }
 
+    private mutating func continuedFraction() -> Fraction? {
+      let frac = Fraction()
+      frac.isContinuedFraction = true
+
+      // Parse optional alignment parameter [l], [r], [c]
+      skipSpaces()
+      if hasCharacters && string[currentCharIndex] == "[" {
+        _ = nextCharacter()  // consume '['
+        guard hasCharacters else {
+          setError(.characterNotFound, message: "Missing alignment after [")
+          return nil
+        }
+        let alignmentChar = nextCharacter()
+        guard alignmentChar == "l" || alignmentChar == "r" || alignmentChar == "c" else {
+          unlookCharacter()
+          setError(.characterNotFound, message: "Expected fraction alignment l, r, or c.")
+          return nil
+        }
+        frac.alignment = String(alignmentChar)
+        guard hasCharacters && string[currentCharIndex] == "]" else {
+          setError(.characterNotFound, message: "Missing ] after alignment")
+          return nil
+        }
+        _ = nextCharacter()
+      }
+
+      frac.numerator = self.buildInternal(true)
+      frac.denominator = self.buildInternal(true)
+      return frac
+    }
+
     mutating func atomForCommand(_ command: String) -> Atom? {
       if let atom = AtomFactory.atom(forLatexSymbol: command) {
         return atom
@@ -701,32 +748,7 @@ extension Math {
         frac.denominator = self.buildInternal(true)
         return frac
       } else if command == "cfrac" {
-        // A continued fraction command with optional alignment and 2 arguments
-        let frac = Fraction()
-        frac.isContinuedFraction = true
-
-        // Parse optional alignment parameter [l], [r], [c]
-        skipSpaces()
-        if hasCharacters && string[currentCharIndex] == "[" {
-          _ = nextCharacter()  // consume '['
-          guard hasCharacters else {
-            setError(.characterNotFound, message: "Missing alignment after [")
-            return nil
-          }
-          let alignmentChar = nextCharacter()
-          if alignmentChar == "l" || alignmentChar == "r" || alignmentChar == "c" {
-            frac.alignment = String(alignmentChar)
-          }
-          guard hasCharacters && string[currentCharIndex] == "]" else {
-            setError(.characterNotFound, message: "Missing ] after alignment")
-            return nil
-          }
-          _ = nextCharacter()
-        }
-
-        frac.numerator = self.buildInternal(true)
-        frac.denominator = self.buildInternal(true)
-        return frac
+        return continuedFraction()
       } else if command == "dfrac" {
         // Display-style fraction command has 2 arguments
         let frac = Fraction()
@@ -925,7 +947,7 @@ extension Math {
         return nil
       }
 
-      // Ignore spaces and nonascii.
+      // Skip whitespace, preserving the next argument.
       self.skipSpaces()
 
       // a string of all upper and lower case characters.
@@ -951,13 +973,30 @@ extension Math {
       return mutable
     }
 
+    private static func isHiddenArgument(_ char: Character) -> Bool {
+      if char.unicodeScalars.allSatisfy(isInvisible) { return true }
+      // Joining controls can attach to an ASCII syntax character. Treating
+      // that cluster as a literal atom would put the argument on the baseline.
+      guard let first = char.unicodeScalars.first,
+        "^_{}[]\\&$#".unicodeScalars.contains(first)
+      else { return false }
+      return char.unicodeScalars.dropFirst().contains(where: isInvisible)
+    }
+
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+      scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .format
+        || scalar.properties.generalCategory == .control
+    }
+
+    private static func isColorGlyph(_ scalar: Unicode.Scalar) -> Bool {
+      // Default emoji presentation, explicit emoji variation, or keycap.
+      // Plain digits and text-style mathematical symbols remain ordinary.
+      scalar.properties.isEmojiPresentation || scalar.value == 0xFE0F || scalar.value == 0x20E3
+    }
+
     mutating func skipSpaces() {
       while self.hasCharacters {
-        let ch = self.nextCharacter().utf32
-        if ch < 0x21 || ch > 0x7E {
-          // skip non ascii characters and spaces
-          continue
-        } else {
+        if !self.nextCharacter().isWhitespace {
           self.unlookCharacter()
           return
         }
@@ -1086,31 +1125,7 @@ extension Math {
         frac.denominator = self.buildInternal(true)
         return frac
       } else if command == "cfrac" {
-        let frac = Fraction()
-        frac.isContinuedFraction = true
-
-        // Parse optional alignment parameter [l], [r], [c]
-        skipSpaces()
-        if hasCharacters && string[currentCharIndex] == "[" {
-          _ = nextCharacter()  // consume '['
-          guard hasCharacters else {
-            setError(.characterNotFound, message: "Missing alignment after [")
-            return nil
-          }
-          let alignmentChar = nextCharacter()
-          if alignmentChar == "l" || alignmentChar == "r" || alignmentChar == "c" {
-            frac.alignment = String(alignmentChar)
-          }
-          guard hasCharacters && string[currentCharIndex] == "]" else {
-            setError(.characterNotFound, message: "Missing ] after alignment")
-            return nil
-          }
-          _ = nextCharacter()
-        }
-
-        frac.numerator = self.buildInternal(true)
-        frac.denominator = self.buildInternal(true)
-        return frac
+        return continuedFraction()
       } else if command == "dfrac" {
         // Display-style fraction command has 2 arguments
         let frac = Fraction()
@@ -1289,7 +1304,7 @@ extension Math {
     }
 
     func assertNotSpace(_ ch: Character) {
-      assert(ch >= "\u{21}" && ch <= "\u{7E}", "Expected non-space character \(ch)")
+      assert(!ch.isWhitespace, "Expected non-space character \(ch)")
     }
 
     mutating func buildTable(
