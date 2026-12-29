@@ -528,6 +528,26 @@ extension Math {
       return nil
     }
 
+    /// Preserve an authored grapheme as one atom. Only single Greek letters
+    /// can enter math italicisation, which maps a single scalar at a time.
+    static func unicodeMathAtom(for ch: Character) -> Atom {
+      let type: AtomType
+      switch ch {
+      case "≤", "≥", "≠", "≈", "≡", "∈", "∉", "→", "←", "↔":
+        type = .relation
+      case "×", "÷", "±", "∓", "−", "⋅":
+        type = .binaryOperator
+      default:
+        if ch.unicodeScalars.count == 1 && (ch.isLowerGreek || ch.isCapitalGreek) {
+          type = .variable
+        } else {
+          // As in \text, keep the original cluster for system font fallback.
+          type = .ordinary
+        }
+      }
+      return Atom(type: type, nucleus: String(ch))
+    }
+
     static func atom(forCharacter ch: Character) -> Atom? {
       let stringValue = String(ch)
       switch stringValue {
@@ -535,7 +555,7 @@ extension Math {
         return Atom(type: .ordinary, nucleus: stringValue)
       case _ where supportedAccentedCharacters.keys.contains(ch):
         return atom(fromAccentedCharacter: ch)
-      case _ where ch.utf32 < 0x0021 || ch.utf32 > 0x007E:
+      case _ where !(0x21...0x7E).contains(ch.asciiValue ?? 0):
         return nil
       case "$", "%", "#", "&", "~", "\'", "^", "_", "{", "}", "\\":
         return nil

@@ -453,8 +453,9 @@ extension Math {
             // This enables Chinese, Japanese, Korean, emoji, etc. in \text{} commands
             if spacesAllowed && currentFontStyle == .roman {
               atom = Atom(type: .ordinary, nucleus: String(char))
+            } else if !char.isASCII && !char.isWhitespace {
+              atom = AtomFactory.unicodeMathAtom(for: char)
             } else {
-              // In math mode or non-text commands, skip unrecognized characters
               continue
             }
           }
@@ -925,7 +926,7 @@ extension Math {
         return nil
       }
 
-      // Ignore spaces and nonascii.
+      // Skip whitespace, preserving the next argument.
       self.skipSpaces()
 
       // a string of all upper and lower case characters.
@@ -953,11 +954,7 @@ extension Math {
 
     mutating func skipSpaces() {
       while self.hasCharacters {
-        let ch = self.nextCharacter().utf32
-        if ch < 0x21 || ch > 0x7E {
-          // skip non ascii characters and spaces
-          continue
-        } else {
+        if !self.nextCharacter().isWhitespace {
           self.unlookCharacter()
           return
         }
@@ -1289,7 +1286,7 @@ extension Math {
     }
 
     func assertNotSpace(_ ch: Character) {
-      assert(ch >= "\u{21}" && ch <= "\u{7E}", "Expected non-space character \(ch)")
+      assert(!ch.isWhitespace, "Expected non-space character \(ch)")
     }
 
     mutating func buildTable(
