@@ -155,6 +155,23 @@ struct ValidatedBodyTests {
     }
   }
 
+  @Test(arguments: [
+    ("x^\u{200D}2", 1), ("x_\u{200C}2", 1), (#"\cfrac[🔴]{1}{2}"#, 7),
+    (#"\cfrac[α]{1}{2}"#, 7), (#"\cfrac[z]{1}{2}"#, 7),
+  ])
+  func invalidSyntaxIsNotSilentlyDiscarded(source: String, offset: Int) throws {
+    guard
+      case .invalid(let error) = try Math.validateBody(
+        source, limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Expected visible source fallback for \(source.debugDescription)")
+      return
+    }
+    #expect(error.error.code == .characterNotFound)
+    #expect(error.utf16Offset == offset)
+    _ = try body(#"\cfrac[l]{1}{2}"#)
+  }
+
   @Test func cancellationPreventsValidationAndColdBodyReparse() async throws {
     let value = try body("x+y")
     let task = Task {
