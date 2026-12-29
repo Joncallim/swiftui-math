@@ -80,6 +80,45 @@ struct ValidatedBodyTests {
     }
   }
 
+  @Test(arguments: [
+    ("α^2", #"\alpha^2"#), ("β+γ=δ", #"\beta+\gamma=\delta"#),
+    ("1≤2", #"1\leq2"#), ("Ω", #"\Omega"#), ("x_π", #"x_\pi"#),
+    ("α%β\r\n+φ", #"\alpha+\varphi"#), ("x≠y≥z", #"x\neq y\geq z"#),
+    ("α^2+β^2=γ^2", #"\alpha^2+\beta^2=\gamma^2"#),
+  ])
+  func unicodeMathUsesTheCommandAtoms(source: String, command: String) throws {
+    let raw = try body(source)
+    #expect(raw.source.utf8.elementsEqual(source.utf8))
+    let comparison = try Math.RenderInput.body(body(command))
+    let expected = try #require(comparison.parsedAtomList())
+    for _ in 0..<2 {
+      let actual = try #require(Math.RenderInput.body(raw).parsedAtomList())
+      #expect(actual.atoms.map(\.type) == expected.atoms.map(\.type))
+      #expect(actual.atoms.map(\.nucleus) == expected.atoms.map(\.nucleus))
+      #expect(Math.Parser.atomListToString(actual) == Math.Parser.atomListToString(expected))
+    }
+  }
+
+  @Test(arguments: ["日", "🪻", "🧑‍🚀", "e\u{301}", "ø", "Ж", "ς"])
+  func unicodeBasesSurviveScripts(symbol: String) throws {
+    let input = try Math.RenderInput.body(body(symbol + "^2"))
+    let list = try #require(input.parsedAtomList())
+    let base = try #require(list.atoms.first)
+    #expect(list.atoms.count == 1)
+    #expect(!base.nucleus.isEmpty)
+    #expect(base.superscript?.atoms.first?.nucleus == "2")
+    if symbol != "e\u{301}" { #expect(base.nucleus == symbol) }
+  }
+
+  @Test func unicodeDoesNotDisappearInCommandLookahead() throws {
+    // The optional radical index must not absorb the base.
+    let raw = try Math.RenderInput.body(body(#"\sqrt α"#))
+    let expected = try Math.RenderInput.body(body(#"\sqrt{\alpha}"#))
+    #expect(
+      Math.Parser.atomListToString(raw.parsedAtomList())
+        == Math.Parser.atomListToString(expected.parsedAtomList()))
+  }
+
   @Test func cancellationPreventsValidationAndColdBodyReparse() async throws {
     let value = try body("x+y")
     let task = Task {
