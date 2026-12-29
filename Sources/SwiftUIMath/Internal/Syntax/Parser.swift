@@ -61,6 +61,7 @@ extension Math {
     var parserSteps = 0
     var parserDepth = 0
     var lexicalSource: CommentSource?
+    var firstColorGlyphOffset: Int?
 
     // MARK: - Character-handling routines
 
@@ -321,7 +322,21 @@ extension Math {
         if error != nil || resourceLimit != nil || wasCancelled { return nil }  // If there is an error thus far then bail out.
 
         var atom: Atom? = nil
+        let start = currentCharIndex
         let char = self.nextCharacter()
+        if !char.isASCII && !char.isWhitespace {
+          // An invisible atom must not take the place of a script, numerator
+          // or denominator. Keep joiners inside a visible cluster intact.
+          if char.unicodeScalars.allSatisfy(Self.isInvisible) {
+            currentCharIndex = start
+            setError(.characterNotFound, message: "Invisible math argument.")
+            return nil
+          }
+          if firstColorGlyphOffset == nil, char.unicodeScalars.contains(where: Self.isColorGlyph) {
+            let offset = start.utf16Offset(in: string)
+            firstColorGlyphOffset = lexicalSource?.originalOffset(for: offset) ?? offset
+          }
+        }
 
         if oneCharOnly {
           if char == "^" || char == "}" || char == "_" || char == "&" {
@@ -950,6 +965,17 @@ extension Math {
         return nil
       }
       return mutable
+    }
+
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+      scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .format
+        || scalar.properties.generalCategory == .control
+    }
+
+    private static func isColorGlyph(_ scalar: Unicode.Scalar) -> Bool {
+      // Default emoji presentation, explicit emoji variation, or keycap.
+      // Plain digits and text-style mathematical symbols remain ordinary.
+      scalar.properties.isEmojiPresentation || scalar.value == 0xFE0F || scalar.value == 0x20E3
     }
 
     mutating func skipSpaces() {

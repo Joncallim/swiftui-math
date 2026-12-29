@@ -38,6 +38,12 @@ extension Math {
   public static nonisolated func inspectBody(
     _ body: String, limits: BodyLimits
   ) throws -> BodyInspection {
+    try inspectBody(body, limits: limits, requiresMonochrome: false)
+  }
+
+  static nonisolated func inspectBody(
+    _ body: String, limits: BodyLimits, requiresMonochrome: Bool
+  ) throws -> BodyInspection {
     try Task.checkCancellation()
     guard (1...1_048_576).contains(limits.maximumUTF16Length),
       (1...128).contains(limits.maximumDepth),
@@ -62,6 +68,14 @@ extension Math {
         BodyDiagnostic(
           error: ParserError(code: .internalError, message: "Parser returned no result."),
           utf16Offset: parser.originalBodyOffset
+        ))
+    }
+    // Preserve syntax and resource failures ahead of display limitations.
+    if requiresMonochrome, let offset = parser.firstColorGlyphOffset {
+      return .invalid(
+        BodyDiagnostic(
+          error: ParserError(code: .characterNotFound, message: "Glyph requires colour."),
+          utf16Offset: offset
         ))
     }
     return .valid

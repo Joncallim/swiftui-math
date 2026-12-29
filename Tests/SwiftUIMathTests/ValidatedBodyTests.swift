@@ -111,12 +111,48 @@ struct ValidatedBodyTests {
   }
 
   @Test func unicodeDoesNotDisappearInCommandLookahead() throws {
-    // The optional radical index must not absorb the base.
-    let raw = try Math.RenderInput.body(body(#"\sqrt α"#))
-    let expected = try Math.RenderInput.body(body(#"\sqrt{\alpha}"#))
+    // Looking for an optional alignment must stop at the numerator.
+    let raw = try Math.RenderInput.body(body(#"\cfrac α2"#))
+    let expected = try Math.RenderInput.body(body(#"\cfrac{\alpha}{2}"#))
     #expect(
       Math.Parser.atomListToString(raw.parsedAtomList())
         == Math.Parser.atomListToString(expected.parsedAtomList()))
+  }
+
+  @Test(arguments: ["\u{200B}", "\u{FEFF}", "\u{2060}", "\u{202E}"])
+  func invisibleCharactersCannotConsumeAnArgument(control: String) throws {
+    for prefix in ["x^", #"\cfrac "#] {
+      let expression = prefix + control + "2"
+      guard case .invalid(let error) = try Math.validateBody(expression, limits: limits) else {
+        Issue.record("Expected visible source fallback for \(control.debugDescription)")
+        continue
+      }
+      #expect(error.error.code == .characterNotFound)
+      #expect(error.utf16Offset == prefix.utf16.count)
+    }
+  }
+
+  @Test(arguments: ["🔴", "🔵", "🧑‍🚀", "🙂", "❤️", "1️⃣"])
+  func monochromeAdmissionFallsBackBeforeErasingGlyphIdentity(symbol: String) throws {
+    let prefix = "x% ignored🙂\r\n+"
+    let expression = prefix + symbol + "^2"
+    guard
+      case .invalid(let error) = try Math.validateBody(
+        expression, limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Expected visible source fallback for \(symbol)")
+      return
+    }
+    #expect(error.error.code == .characterNotFound)
+    #expect(error.utf16Offset == prefix.utf16.count)
+    _ = try body(expression)
+    guard
+      case .valid = try Math.validateBody(
+        prefix + "日^2", limits: limits, requiresMonochrome: true)
+    else {
+      Issue.record("Comments and text glyphs must not trigger colour fallback")
+      return
+    }
   }
 
   @Test func cancellationPreventsValidationAndColdBodyReparse() async throws {
